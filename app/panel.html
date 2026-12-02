@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Titán · Datos históricos</title>
+<style>
+:root{color-scheme:light dark}
+body{font:15px system-ui,sans-serif;max-width:900px;margin:auto;padding:16px}
+section{border:1px solid #8886;border-radius:8px;padding:12px;margin:12px 0}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:3px 6px;border-bottom:1px solid #8883}
+button,input,select{font:inherit;padding:5px 9px}.scroll{overflow-x:auto}#errores{color:#c0392b;white-space:pre-line}
+</style>
+<h1>Titán · Datos históricos</h1>
+<section><div id="resumen">Cargando…</div><button id="pausa">Pausar</button><div id="errores"></div></section>
+<section><h2>Añadir activo</h2><input id="base" list="lista" placeholder="Ej. SOL"><datalist id="lista"></datalist>
+<button id="anadir">Añadir</button></section>
+<section><h2>Histórico de operaciones y libro</h2>
+<select id="inst"></select> <select id="tipo"><option value="trades">Operaciones</option><option value="libro">Libro de órdenes</option></select>
+<input type="date" id="desde"> <input type="date" id="hasta"> <button id="bajar">Ver tamaño y descargar</button></section>
+<div id="activos"></div>
+<script>
+const $=id=>document.getElementById(id);
+const el=(t,txt)=>{const e=document.createElement(t);if(txt!==undefined)e.textContent=txt;return e};
+const fecha=ms=>ms?new Date(ms).toISOString().slice(0,16).replace("T"," "):"—";
+async function api(ruta,datos){
+  const r=await fetch("/api/"+ruta,datos?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(datos)}:{});
+  const j=await r.json(); if(!r.ok) throw new Error(j.error); return j}
+const seguro=f=>async()=>{try{await f()}catch(e){alert(e.message)}pintar()};
+let estado={}, abiertos=new Set();
+async function pintar(){
+  try{estado=await api("estado")}catch(e){$("resumen").textContent="La app no responde";return}
+  $("resumen").textContent=`${estado.actividad}. ${estado.descarga} En vivo: ${estado.conectado?"conectado":"sin conexión"}. Ocupado ${estado.ocupado_mb} MB · libre ${estado.libre_mb} MB.`;
+  $("pausa").textContent=estado.pausado?"Reanudar":"Pausar";
+  $("errores").textContent=estado.errores.join("\n");
+  if($("inst").options.length!==estado.instrumentos.length || [...$("inst").options].some((o,i)=>o.value!==estado.instrumentos[i]))
+    $("inst").replaceChildren(...estado.instrumentos.map(i=>el("option",i)));
+  $("activos").replaceChildren(...estado.activos.map(base=>{
+    const s=el("section"); s.append(el("h2",base));
+    const q=el("button","Quitar"); q.onclick=seguro(async()=>{
+      if(!confirm(`¿Dejar de actualizar ${base}?`))return;
+      const borrar=confirm(`¿Borrar además TODOS los datos guardados de ${base}? Cancelar = conservarlos.`);
+      await api("quitar",{base,borrar})}); s.append(q);
+    for(const inst of [base+"-USDT",base+"-USDT-SWAP"]){
+      if(!estado.instrumentos.includes(inst))continue;
+      const d=el("details"); d.open=abiertos.has(inst);
+      d.ontoggle=()=>d.open?abiertos.add(inst):abiertos.delete(inst);
+      const huecos=estado.huecos[inst]||[];
+      d.append(el("summary",`${inst} · huecos: ${huecos.reduce((n,h)=>n+h.n,0)}`));
+      const caja=el("div"); caja.className="scroll"; const t=el("table");
+      const fila=(celdas,tag="td")=>{const tr=el("tr");celdas.forEach(c=>tr.append(el(tag,c)));t.append(tr)};
+      fila(["Dato","Desde (UTC)","Hasta (UTC)","Histórico","Huecos"],"th");
+      for(const x of (estado.series[inst]||[]).sort((a,b)=>a.serie.localeCompare(b.serie))){
+        const hs=huecos.filter(h=>h.tipo===x.serie);
+        fila([x.serie,fecha(x.desde),fecha(x.hasta),x.completo===null?"en vivo":x.completo?"completo":"descargando",
+          hs.map(h=>`${h.n} (${Math.round(h.ms/60000)} min${h.estado==="sin_datos_okx"?", OKX no los tiene":""})`).join(", ")||"0"])}
+      caja.append(t); d.append(caja); s.append(d)}
+    return s}));
+}
+$("pausa").onclick=seguro(()=>api("pausa",{pausado:!estado.pausado}));
+$("anadir").onclick=seguro(async()=>{await api("anadir",{base:$("base").value});$("base").value=""});
+$("bajar").onclick=seguro(async()=>{
+  const d={inst:$("inst").value,tipo:$("tipo").value,desde:$("desde").value,hasta:$("hasta").value};
+  const r=await api("estimar",d);
+  if(!r.archivos){alert("OKX no tiene archivos para ese rango");return}
+  if(confirm(`${r.archivos} archivos, ${r.mb} MB comprimidos. Libre: ${r.libre_mb} MB. ¿Descargar?`))await api("descargar",d)});
+api("disponibles").then(l=>$("lista").replaceChildren(...l.map(b=>{const o=el("option");o.value=b;return o}))).catch(()=>{});
+pintar(); setInterval(pintar,5000);
+</script>
