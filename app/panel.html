@@ -1,66 +1,565 @@
 <!doctype html>
-<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Titán · Datos históricos</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111720'/%3E%3Cpath d='M7 22l5-6 4 3 7-9' stroke='%232fbf8f' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark}
-body{font:15px system-ui,sans-serif;max-width:900px;margin:auto;padding:16px}
-section{border:1px solid #8886;border-radius:8px;padding:12px;margin:12px 0}
-table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:3px 6px;border-bottom:1px solid #8883}
-button,input,select{font:inherit;padding:5px 9px}.scroll{overflow-x:auto}#errores{color:#c0392b;white-space:pre-line}
-</style>
-<h1>Titán · Datos históricos</h1>
-<section><div id="resumen">Cargando…</div><button id="pausa">Pausar</button><div id="errores"></div></section>
-<section><h2>Añadir activo</h2><input id="base" list="lista" placeholder="Ej. SOL"><datalist id="lista"></datalist>
-<button id="anadir">Añadir</button></section>
-<section><h2>Histórico de operaciones y libro</h2>
-<select id="inst"></select> <select id="tipo"><option value="trades">Operaciones</option><option value="libro">Libro de órdenes</option></select>
-<input type="date" id="desde"> <input type="date" id="hasta"> <button id="bajar">Ver tamaño y descargar</button></section>
-<div id="activos"></div>
-<script>
-const $=id=>document.getElementById(id);
-const el=(t,txt)=>{const e=document.createElement(t);if(txt!==undefined)e.textContent=txt;return e};
-const fecha=ms=>ms?new Date(ms).toISOString().slice(0,16).replace("T"," "):"—";
-async function api(ruta,datos){
-  const r=await fetch("/api/"+ruta,datos?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(datos)}:{});
-  const j=await r.json(); if(!r.ok) throw new Error(j.error); return j}
-const seguro=f=>async()=>{try{await f()}catch(e){alert(e.message)}pintar()};
-let estado={}, abiertos=new Set();
-async function pintar(){
-  try{estado=await api("estado")}catch(e){$("resumen").textContent="La app no responde";return}
-  $("resumen").textContent=`${estado.actividad}. ${estado.descarga} En vivo: ${estado.conectado?"conectado":"sin conexión"}. Ocupado ${estado.ocupado_mb} MB · libre ${estado.libre_mb} MB.`;
-  $("pausa").textContent=estado.pausado?"Reanudar":"Pausar";
-  $("errores").textContent=estado.errores.join("\n");
-  if($("inst").options.length!==estado.instrumentos.length || [...$("inst").options].some((o,i)=>o.value!==estado.instrumentos[i]))
-    $("inst").replaceChildren(...estado.instrumentos.map(i=>el("option",i)));
-  $("activos").replaceChildren(...estado.activos.map(base=>{
-    const s=el("section"); s.append(el("h2",base));
-    const q=el("button","Quitar"); q.onclick=seguro(async()=>{
-      if(!confirm(`¿Dejar de actualizar ${base}?`))return;
-      const borrar=confirm(`¿Borrar además TODOS los datos guardados de ${base}? Cancelar = conservarlos.`);
-      await api("quitar",{base,borrar})}); s.append(q);
-    for(const inst of [base+"-USDT",base+"-USDT-SWAP"]){
-      if(!estado.instrumentos.includes(inst))continue;
-      const d=el("details"); d.open=abiertos.has(inst);
-      d.ontoggle=()=>d.open?abiertos.add(inst):abiertos.delete(inst);
-      const huecos=estado.huecos[inst]||[];
-      d.append(el("summary",`${inst} · huecos: ${huecos.reduce((n,h)=>n+h.n,0)}`));
-      const caja=el("div"); caja.className="scroll"; const t=el("table");
-      const fila=(celdas,tag="td")=>{const tr=el("tr");celdas.forEach(c=>tr.append(el(tag,c)));t.append(tr)};
-      fila(["Dato","Desde (UTC)","Hasta (UTC)","Histórico","Huecos"],"th");
-      for(const x of (estado.series[inst]||[]).sort((a,b)=>a.serie.localeCompare(b.serie))){
-        const hs=huecos.filter(h=>h.tipo===x.serie);
-        fila([x.serie,fecha(x.desde),fecha(x.hasta),x.completo===null?"en vivo":x.completo?"completo":"descargando",
-          hs.map(h=>`${h.n} (${Math.round(h.ms/60000)} min${h.estado==="sin_datos_okx"?", OKX no los tiene":""})`).join(", ")||"0"])}
-      caja.append(t); d.append(caja); s.append(d)}
-    return s}));
+:root{
+  --bg:#0b0f14;--bg2:#0e141d;--card:#111720;--card2:#171f2b;--line:#1c2533;--line2:#263244;
+  --tx:#e6edf5;--tx2:#94a3b8;--tx3:#64748b;
+  --ok:#2fbf8f;--ok-bg:rgba(47,191,143,.12);--warn:#e8b44a;--warn-bg:rgba(232,180,74,.12);
+  --bad:#ef5d6c;--bad-bg:rgba(239,93,108,.12);--info:#5b9cf6;--info-bg:rgba(91,156,246,.12);
+  --idle:#334155;
+  --f-disp:'Plus Jakarta Sans',system-ui,sans-serif;--f-body:'DM Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --f-mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
+  color-scheme:dark;
 }
-$("pausa").onclick=seguro(()=>api("pausa",{pausado:!estado.pausado}));
-$("anadir").onclick=seguro(async()=>{await api("anadir",{base:$("base").value});$("base").value=""});
-$("bajar").onclick=seguro(async()=>{
-  const d={inst:$("inst").value,tipo:$("tipo").value,desde:$("desde").value,hasta:$("hasta").value};
-  const r=await api("estimar",d);
-  if(!r.archivos){alert("OKX no tiene archivos para ese rango");return}
-  if(confirm(`${r.archivos} archivos, ${r.mb} MB comprimidos. Libre: ${r.libre_mb} MB. ¿Descargar?`))await api("descargar",d)});
-api("disponibles").then(l=>$("lista").replaceChildren(...l.map(b=>{const o=el("option");o.value=b;return o}))).catch(()=>{});
-pintar(); setInterval(pintar,5000);
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 var(--f-body)}
+body{background:radial-gradient(1200px 500px at 10% -10%,rgba(47,191,143,.07),transparent 60%),radial-gradient(900px 400px at 100% 0,rgba(91,156,246,.06),transparent 60%),var(--bg);min-height:100vh}
+h1,h2,h3{font-family:var(--f-disp);margin:0;letter-spacing:-.01em}
+button,input,select{font:inherit;color:inherit}
+.num{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--tx2)}.dim{color:var(--tx3)}
+
+/* barra superior */
+.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:16px;padding:12px 24px;
+  background:rgba(11,15,20,.82);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.marca{display:flex;align-items:center;gap:12px}
+.logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(145deg,#16202c,#0e141d);border:1px solid var(--line2);display:grid;place-items:center}
+.marca small{display:block;font:600 10px/1 var(--f-disp);letter-spacing:.22em;color:var(--ok);margin-bottom:3px}
+.marca h1{font-size:17px}
+.chip-ver{font:500 11px var(--f-mono);color:var(--tx3);border:1px solid var(--line2);border-radius:999px;padding:2px 8px}
+.top .der{margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;font-size:12.5px;font-weight:500;border:1px solid var(--line2);background:var(--card)}
+.punto{width:8px;height:8px;border-radius:50%;background:var(--idle);flex:none}
+.pill.ok .punto{background:var(--ok);box-shadow:0 0 0 0 rgba(47,191,143,.6);animation:latido 2s infinite}
+.pill.bad .punto{background:var(--bad)}.pill.warn .punto{background:var(--warn)}
+@keyframes latido{0%{box-shadow:0 0 0 0 rgba(47,191,143,.55)}70%{box-shadow:0 0 0 7px rgba(47,191,143,0)}100%{box-shadow:0 0 0 0 rgba(47,191,143,0)}}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 14px;border-radius:9px;border:1px solid var(--line2);
+  background:var(--card2);cursor:pointer;font-weight:600;font-size:13px;transition:background .15s,border-color .15s,transform .05s}
+.btn:hover{background:#1f2938;border-color:#334155}.btn:active{transform:translateY(1px)}
+.btn:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--ok);outline-offset:2px}
+.btn.pri{background:var(--ok);border-color:var(--ok);color:#06120d}.btn.pri:hover{background:#3fd3a1}
+.btn.peligro{background:var(--bad-bg);border-color:rgba(239,93,108,.35);color:#fca5a5}.btn.peligro:hover{background:rgba(239,93,108,.2)}
+.btn.fant{background:transparent;border-color:transparent;color:var(--tx2)}.btn.fant:hover{background:var(--card2);color:var(--tx)}
+.btn[disabled]{opacity:.5;pointer-events:none}
+.btn svg{width:15px;height:15px}
+
+/* estructura */
+main{max-width:1440px;margin:0 auto;padding:22px 24px 48px}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
+.card{background:linear-gradient(180deg,var(--card),#0f151d);border:1px solid var(--line);border-radius:14px}
+.kpi{padding:16px 18px;position:relative;overflow:hidden}
+.kpi .et{font-size:12px;color:var(--tx2);font-weight:500;display:flex;align-items:center;gap:7px}
+.kpi .et svg{width:15px;height:15px;color:var(--tx3)}
+.kpi .v{font:600 26px/1.1 var(--f-disp);margin:8px 0 4px;letter-spacing:-.02em}
+.kpi .s{font-size:12px;color:var(--tx3)}
+.barra{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:10px}
+.barra>i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#24a57a,var(--ok));transition:width .6s ease}
+.barra.warn>i{background:linear-gradient(90deg,#c9952f,var(--warn))}.barra.bad>i{background:var(--bad)}
+
+.actividad{display:flex;align-items:center;gap:12px;padding:12px 16px;margin:14px 0 0}
+.giro{width:16px;height:16px;border-radius:50%;border:2px solid var(--line2);border-top-color:var(--ok);animation:giro 1s linear infinite;flex:none}
+.giro.parado{animation:none;border-color:var(--ok)}.giro.pausa{animation:none;border-color:var(--warn)}
+@keyframes giro{to{transform:rotate(360deg)}}
+.actividad .txt{flex:1;min-width:0}.actividad .txt b{font-weight:600}
+.descarga{font-size:12.5px;color:var(--info);display:block}
+.errores{margin-top:14px;border-color:rgba(239,93,108,.3);background:linear-gradient(180deg,rgba(239,93,108,.08),var(--card))}
+.errores summary{padding:11px 16px;cursor:pointer;color:#fca5a5;font-weight:600;font-size:13px;list-style:none;display:flex;align-items:center;gap:8px}
+.errores summary::-webkit-details-marker{display:none}
+.errores ul{margin:0;padding:0 16px 12px 40px;color:#fecaca;font:12.5px/1.6 var(--f-mono)}
+
+.cuerpo{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;margin-top:18px;align-items:start}
+.titulo-sec{display:flex;align-items:baseline;justify-content:space-between;margin:4px 2px 12px}
+.titulo-sec h2{font-size:15px}.titulo-sec span{font-size:12.5px;color:var(--tx3)}
+
+/* tarjetas de activo */
+.activos{display:flex;flex-direction:column;gap:14px}
+.activo{overflow:hidden;transition:border-color .2s}
+.activo.abierto{border-color:var(--line2)}
+.act-cab{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:center;padding:16px 18px;cursor:pointer}
+.act-cab:hover{background:rgba(255,255,255,.015)}
+.avatar{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font:700 13px var(--f-disp);color:#0b0f14}
+.act-nombre{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.act-nombre h3{font-size:16px}
+.tag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:6px;background:var(--card2);border:1px solid var(--line2);color:var(--tx2)}
+.tag.ok{color:var(--ok);background:var(--ok-bg);border-color:rgba(47,191,143,.25)}
+.tag.warn{color:var(--warn);background:var(--warn-bg);border-color:rgba(232,180,74,.25)}
+.tag.bad{color:#fca5a5;background:var(--bad-bg);border-color:rgba(239,93,108,.25)}
+.act-prog{display:flex;align-items:center;gap:12px;margin-top:9px}
+.act-prog .barra{flex:1;margin:0;max-width:340px}
+.act-prog span{font-size:12px;color:var(--tx2)}
+.act-stats{display:flex;align-items:center;gap:22px}
+.stat{text-align:right}.stat b{display:block;font:600 15px var(--f-mono)}.stat small{font-size:11px;color:var(--tx3)}
+.flecha{width:18px;height:18px;color:var(--tx3);transition:transform .2s}
+.activo.abierto .flecha{transform:rotate(180deg)}
+.act-det{border-top:1px solid var(--line);padding:16px 18px 18px;background:var(--bg2)}
+.pestanas{display:flex;gap:6px;margin-bottom:16px;align-items:center}
+.pestana{padding:6px 13px;border-radius:8px;border:1px solid transparent;background:none;cursor:pointer;color:var(--tx2);font-weight:600;font-size:13px}
+.pestana:hover{color:var(--tx)}.pestana.sel{background:var(--card2);border-color:var(--line2);color:var(--tx)}
+.pestanas .btn{margin-left:auto}
+
+.bloque{margin-top:18px}.bloque:first-of-type{margin-top:0}
+.bloque h4{margin:0 0 9px;font:600 11px var(--f-disp);letter-spacing:.12em;text-transform:uppercase;color:var(--tx3)}
+
+/* matriz de velas */
+.matriz{display:grid;grid-template-columns:78px repeat(7,minmax(0,1fr));gap:5px}
+.matriz .cab{font:500 11px var(--f-mono);color:var(--tx3);text-align:center;padding-bottom:2px}
+.matriz .fila{font-size:12.5px;color:var(--tx2);display:flex;align-items:center}
+.celda{height:40px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;font:500 11px var(--f-mono);
+  border:1px solid var(--line);background:var(--card);position:relative;cursor:default;line-height:1.2}
+.celda small{font-size:9.5px;opacity:.8}
+.celda.completo{background:var(--ok-bg);border-color:rgba(47,191,143,.3);color:var(--ok)}
+.celda.descargando{background:var(--warn-bg);border-color:rgba(232,180,74,.3);color:var(--warn)}
+.celda.cola{color:var(--tx3);border-style:dashed}
+.celda.na{background:transparent;border-color:transparent;color:var(--line2)}
+.celda .marca-hueco{position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--bad)}
+
+/* línea temporal */
+.linea{display:grid;grid-template-columns:120px minmax(0,1fr) 168px;gap:4px 12px;align-items:center}
+.linea .eje{grid-column:2;position:relative;height:16px;font:500 10.5px var(--f-mono);color:var(--tx3)}
+.linea .eje span{position:absolute;transform:translateX(-50%)}
+.linea .nom{font-size:12.5px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pista{height:12px;border-radius:4px;background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px var(--paso,10%)),var(--card);position:relative;overflow:hidden;border:1px solid var(--line)}
+.tramo{position:absolute;top:0;bottom:0;border-radius:3px;background:var(--ok);min-width:3px}
+.tramo.descargando{background:repeating-linear-gradient(45deg,var(--warn) 0 6px,#c9952f 6px 12px)}
+.tramo.vivo{background:var(--info)}
+.linea .rango{font:500 11px var(--f-mono);color:var(--tx3);white-space:nowrap;text-align:right}
+.linea .rango b{color:#fca5a5;font-weight:500}
+
+.vivos{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.vivo{padding:11px 13px;border-radius:10px;border:1px solid var(--line);background:var(--card);display:flex;gap:10px;align-items:flex-start}
+.vivo .punto{margin-top:5px}.vivo.ok .punto{background:var(--ok);animation:latido 2s infinite}
+.vivo b{display:block;font-size:13px}.vivo small{display:block;color:var(--tx3);font-size:11.5px}
+
+/* barra lateral */
+.lateral{display:flex;flex-direction:column;gap:14px;position:sticky;top:78px}
+.lat{padding:16px 18px}
+.lat h2{font-size:14px;display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.lat h2 svg{width:16px;height:16px;color:var(--ok)}
+.lat p{margin:0 0 12px;font-size:12.5px;color:var(--tx3)}
+.campo{display:flex;flex-direction:column;gap:5px;margin-bottom:10px}
+.campo label{font-size:11.5px;color:var(--tx2);font-weight:500}
+input[type=text],input[type=date],select{width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:9px;padding:8px 11px;outline:none;transition:border-color .15s}
+input:focus,select:focus{border-color:var(--ok)}
+input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.7)}
+.fila-campos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.en-linea{display:flex;gap:8px}.en-linea input{flex:1}
+.sugeridos{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.sug{font:500 12px var(--f-mono);padding:4px 10px;border-radius:999px;border:1px solid var(--line2);background:var(--bg2);cursor:pointer;color:var(--tx2)}
+.sug:hover{border-color:var(--ok);color:var(--ok)}
+.segmento{display:grid;grid-template-columns:1fr 1fr;background:var(--bg2);border:1px solid var(--line2);border-radius:9px;padding:3px;gap:3px}
+.segmento button{border:0;background:none;padding:6px;border-radius:7px;cursor:pointer;color:var(--tx2);font-weight:600;font-size:12.5px}
+.segmento button.sel{background:var(--card2);color:var(--tx);box-shadow:0 1px 0 rgba(255,255,255,.04) inset}
+.lat .btn.ancho{width:100%;margin-top:4px}
+.dato{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;padding:6px 0;border-bottom:1px dashed var(--line)}
+.dato:last-child{border-bottom:0}.dato span{color:var(--tx3)}.dato b{font:500 12px var(--f-mono);text-align:right;word-break:break-all}
+.leyenda{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;font-size:12px;color:var(--tx2)}
+.leyenda i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+
+/* modal y avisos */
+.velo{position:fixed;inset:0;background:rgba(3,6,10,.66);backdrop-filter:blur(3px);display:grid;place-items:center;z-index:50;animation:aparece .15s}
+.modal{width:min(460px,calc(100vw - 32px));padding:22px;border-radius:16px;background:var(--card);border:1px solid var(--line2);box-shadow:0 30px 80px rgba(0,0,0,.5);animation:sube .18s}
+.modal h3{font-size:17px;margin-bottom:8px}.modal .txt{color:var(--tx2);font-size:13.5px}
+.modal .acciones{display:flex;gap:8px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+.resumen-est{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+.resumen-est div{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center}
+.resumen-est b{display:block;font:600 17px var(--f-mono)}.resumen-est small{color:var(--tx3);font-size:11px}
+@keyframes aparece{from{opacity:0}}@keyframes sube{from{transform:translateY(8px);opacity:0}}
+.avisos{position:fixed;bottom:20px;right:20px;display:flex;flex-direction:column;gap:8px;z-index:60}
+.aviso{padding:11px 15px;border-radius:10px;background:var(--card2);border:1px solid var(--line2);border-left:3px solid var(--ok);box-shadow:0 12px 30px rgba(0,0,0,.4);font-size:13px;max-width:360px;animation:sube .2s}
+.aviso.bad{border-left-color:var(--bad)}
+.vacio{padding:40px;text-align:center;color:var(--tx3)}
+.esqueleto{height:86px;border-radius:14px;background:linear-gradient(90deg,var(--card) 0,var(--card2) 50%,var(--card) 100%);background-size:200% 100%;animation:brillo 1.4s infinite}
+@keyframes brillo{to{background-position:-200% 0}}
+.caido{margin:14px 0 0;padding:12px 16px;border-color:rgba(239,93,108,.35);color:#fca5a5;display:none}
+
+@media (max-width:1180px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.cuerpo{grid-template-columns:1fr}.lateral{position:static;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}}
+@media (max-width:720px){main,.top{padding-left:14px;padding-right:14px}.kpis{grid-template-columns:1fr 1fr}.act-stats .stat:not(:first-child){display:none}
+  .linea{grid-template-columns:90px minmax(0,1fr)}.linea .rango{display:none}.matriz{grid-template-columns:56px repeat(7,minmax(0,1fr))}.top .der .pill:not(#p-vivo){display:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="marca">
+    <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2fbf8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 3 8-10"/><path d="M3 21h18" stroke="#334155"/></svg></div>
+    <div><small>TITÁN</small><h1>Datos históricos</h1></div>
+    <span class="chip-ver num" id="version">v—</span>
+  </div>
+  <div class="der">
+    <span class="pill" id="p-vivo"><span class="punto"></span><span>En vivo</span></span>
+    <span class="pill" id="p-hist"><span class="punto"></span><span>Histórico</span></span>
+    <button class="btn" id="pausa"></button>
+  </div>
+</header>
+
+<main>
+  <section class="kpis" id="kpis"></section>
+  <div class="card caido" id="caido">La app no responde. ¿Está abierta la ventana negra de iniciar.bat?</div>
+  <div class="card actividad">
+    <div class="giro" id="giro"></div>
+    <div class="txt"><b id="actividad">Cargando…</b><span class="descarga" id="descarga"></span></div>
+    <span class="dim num" id="actualizado"></span>
+  </div>
+  <details class="card errores" id="errores" hidden><summary></summary><ul></ul></details>
+
+  <div class="cuerpo">
+    <section>
+      <div class="titulo-sec"><h2>Activos</h2><span id="sub-activos"></span></div>
+      <div class="activos" id="activos"><div class="esqueleto"></div><div class="esqueleto"></div></div>
+    </section>
+
+    <aside class="lateral">
+      <div class="card lat">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Añadir activo</h2>
+        <p>Pares USDT de OKX. Su histórico empieza a bajar solo.</p>
+        <div class="en-linea"><input type="text" id="base" list="lista" placeholder="Ej. SOL" autocomplete="off" spellcheck="false"><button class="btn pri" id="anadir">Añadir</button></div>
+        <datalist id="lista"></datalist>
+        <div class="sugeridos" id="sugeridos"></div>
+      </div>
+
+      <div class="card lat">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>Archivos oficiales</h2>
+        <p>Operaciones (desde 2021-09) y libro de órdenes (desde 2023-03). Verás el tamaño antes de bajar.</p>
+        <div class="campo"><label for="inst">Instrumento</label><select id="inst"></select></div>
+        <div class="campo"><label>Dato</label><div class="segmento" id="tipo"><button data-v="trades" class="sel">Operaciones</button><button data-v="libro">Libro</button></div></div>
+        <div class="fila-campos">
+          <div class="campo"><label for="desde">Desde</label><input type="date" id="desde"></div>
+          <div class="campo"><label for="hasta">Hasta</label><input type="date" id="hasta"></div>
+        </div>
+        <button class="btn ancho" id="bajar">Calcular tamaño</button>
+      </div>
+
+      <div class="card lat">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 007.07 0l3-3a5 5 0 00-7.07-7.07l-1 1M14 11a5 5 0 00-7.07 0l-3 3a5 5 0 007.07 7.07l1-1"/></svg>Conexión con Titán</h2>
+        <p>Otras apps de Titán leen estos datos por HTTP.</p>
+        <div class="dato"><span>Dirección</span><b id="t-url">—</b></div>
+        <div class="dato"><span>Protocolo</span><b id="t-proto">—</b></div>
+        <div class="dato"><span>Estado</span><b id="t-ok">—</b></div>
+        <div class="dato"><span>Datos en</span><b>datos/</b></div>
+      </div>
+
+      <div class="card lat">
+        <h2>Leyenda</h2>
+        <div class="leyenda">
+          <span><i style="background:var(--ok)"></i>Completo</span>
+          <span><i style="background:var(--warn)"></i>Descargando</span>
+          <span><i style="background:var(--info)"></i>Grabado en vivo</span>
+          <span><i style="border:1px dashed var(--tx3)"></i>En cola</span>
+          <span><i style="background:var(--bad);border-radius:50%"></i>Con huecos</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+</main>
+<div class="avisos" id="avisos"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+function h(tag, props, ...hijos){
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})){
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "style") e.style.cssText = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of hijos.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : String(c));
+  return e;
+}
+const svg = (d, w=16) => { const s = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  s.setAttribute("viewBox","0 0 24 24"); s.setAttribute("fill","none"); s.setAttribute("stroke","currentColor");
+  s.setAttribute("stroke-width","2"); s.setAttribute("stroke-linecap","round"); s.setAttribute("stroke-linejoin","round");
+  s.style.width = s.style.height = w + "px"; s.innerHTML = d; return s; };
+const ICON = {
+  capas:'<path d="M12 2l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5M3 17l9 5 9-5"/>',
+  velas:'<path d="M7 3v4M7 17v4M17 3v2M17 15v6"/><rect x="5" y="7" width="4" height="10" rx="1"/><rect x="15" y="5" width="4" height="10" rx="1"/>',
+  check:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
+  hueco:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/>',
+  disco:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  flecha:'<path d="M6 9l6 6 6-6"/>', papelera:'<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+  pausa:'<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+  play:'<path d="M7 4l13 8-13 8V4z"/>'
+};
+
+const TFS = ["1m","5m","15m","1H","4H","1D","1W"];
+const CLASES = [["precio","Precio"],["mark","Mark"],["indice","Índice"]];
+const DERIV = [["funding","Funding"],["oi_5m","Interés abierto 5m"],["oi_1D","Interés abierto 1D"],
+  ["long_short_5m","Long/short 5m"],["long_short_1D","Long/short 1D"],["taker_5m","Taker 5m"],["taker_1D","Taker 1D"]];
+const VIVO = [["trades","Operaciones"],["libro","Libro 50 niveles"],["liquidaciones","Liquidaciones"]];
+const SUGERIDOS = ["SOL","XRP","DOGE","BNB","ADA","AVAX","LINK","TON","LTC","DOT"];
+
+const fmt = new Intl.NumberFormat("es-ES");
+const compacto = n => n >= 1e6 ? (n/1e6).toLocaleString("es-ES",{maximumFractionDigits:2})+" M"
+  : n >= 1e4 ? Math.round(n/1e3).toLocaleString("es-ES")+" k" : fmt.format(n);
+const mb = m => m >= 1024 ? (m/1024).toLocaleString("es-ES",{maximumFractionDigits:1})+" GB" : fmt.format(m)+" MB";
+const fecha = ms => ms ? new Date(ms).toISOString().slice(0,10) : "—";
+const fechaHora = ms => ms ? new Date(ms).toISOString().slice(0,16).replace("T"," ") : "—";
+function hace(ms, ahora){ const s = Math.max(0, Math.round((ahora - ms)/1000));
+  return s < 60 ? `hace ${s} s` : s < 3600 ? `hace ${Math.round(s/60)} min` : s < 86400 ? `hace ${Math.round(s/3600)} h` : `hace ${Math.round(s/86400)} d`; }
+const duracion = ms => ms < 60000 ? Math.max(1,Math.round(ms/1000))+" s" : ms < 3600000 ? Math.round(ms/60000)+" min"
+  : ms < 86400000 ? (ms/3600000).toFixed(1).replace(".",",")+" h" : Math.round(ms/86400000)+" d";
+function color(base){ let x = 0; for (const c of base) x = (x*31 + c.charCodeAt(0)) >>> 0;
+  const tonos = ["#2fbf8f","#5b9cf6","#e8b44a","#c084fc","#f472b6","#38bdf8","#fb923c","#a3e635"]; return tonos[x % tonos.length]; }
+
+async function api(ruta, datos){
+  const r = await fetch("/api/" + ruta, datos ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(datos)} : {});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || ("Error " + r.status)); return j;
+}
+function avisar(txt, malo){ const a = h("div", {class:"aviso" + (malo ? " bad" : "")}, txt);
+  $("avisos").append(a); setTimeout(() => a.remove(), malo ? 7000 : 4000); }
+function modal(titulo, cuerpo, botones){
+  return new Promise(res => {
+    const cerrar = v => { velo.remove(); document.removeEventListener("keydown", tecla); res(v); };
+    const tecla = e => { if (e.key === "Escape") cerrar(null); };
+    const velo = h("div", {class:"velo", onclick: e => { if (e.target === velo) cerrar(null); }},
+      h("div", {class:"modal", role:"dialog", "aria-modal":"true"}, h("h3", {}, titulo),
+        h("div", {class:"txt"}, cuerpo),
+        h("div", {class:"acciones"}, botones.map(b => h("button", {class:"btn " + (b.clase || ""), onclick: () => cerrar(b.v)}, b.txt)))));
+    document.body.append(velo); document.addEventListener("keydown", tecla);
+    velo.querySelector(".acciones .btn:last-child").focus();
+  });
+}
+const seguro = f => async (...a) => { try { await f(...a); } catch (e) { avisar(e.message, true); } pintar(); };
+
+let estado = null, abiertos = new Set(), pestana = {}, ocupado = false;
+
+/* ---- cálculo ---- */
+function esperadas(inst){
+  const swap = inst.endsWith("-SWAP"), s = [];
+  for (const [c] of (swap ? CLASES : CLASES.slice(0,1))) for (const tf of TFS) s.push(`velas_${c}_${tf}`);
+  if (swap) for (const [d] of DERIV) s.push(d);
+  return s;
+}
+function series(inst){ const m = {}; for (const x of (estado.series[inst] || [])) m[x.serie] = x; return m; }
+function huecosDe(inst){ const m = {}; for (const x of (estado.huecos[inst] || [])) (m[x.tipo] ||= []).push(x); return m; }
+function progreso(insts){
+  let tot = 0, ok = 0;
+  for (const i of insts){ const s = series(i); for (const e of esperadas(i)){ tot++; if (s[e]?.completo) ok++; } }
+  return {tot, ok, pct: tot ? Math.round(ok * 100 / tot) : 0};
+}
+const instsDe = base => estado.instrumentos.filter(i => i === base + "-USDT" || i === base + "-USDT-SWAP");
+
+/* ---- pintado ---- */
+function kpi(icono, etiqueta, valor, sub, barra){
+  return h("div", {class:"card kpi"}, h("div", {class:"et"}, svg(ICON[icono], 15), etiqueta),
+    h("div", {class:"v num"}, valor), h("div", {class:"s"}, sub),
+    barra ? h("div", {class:"barra " + (barra.clase || "")}, h("i", {style:`width:${barra.pct}%`})) : null);
+}
+function pintarKpis(){
+  const e = estado, totalVelas = Object.values(e.velas).reduce((a,b) => a+b, 0);
+  const p = progreso(e.instrumentos);
+  let hist = 0, sinOkx = 0, cortes = 0;
+  for (const l of Object.values(e.huecos)) for (const x of l){
+    if (VIVO.some(([id]) => id === x.tipo)) cortes += x.n;
+    else if (x.estado === "sin_datos_okx") sinOkx += x.n; else hist += x.n; }
+  const libreGB = e.libre_mb / 1024, poco = libreGB < 5;
+  $("kpis").replaceChildren(
+    kpi("capas", "Activos", e.activos.length, `${e.instrumentos.length} instrumentos · spot y perpetuo`),
+    kpi("velas", "Velas guardadas", compacto(totalVelas), "precio, mark e índice · 1m a 1W"),
+    kpi("check", "Histórico completo", p.pct + " %", `${p.ok} de ${p.tot} series hasta su inicio`, {pct:p.pct}),
+    kpi("hueco", "Huecos en el histórico", fmt.format(hist),
+        [sinOkx ? `${sinOkx} que OKX no tiene` : null, cortes ? `${cortes} cortes en vivo (app cerrada)` : null].filter(Boolean).join(" · ") || "sin periodos perdidos"),
+    kpi("disco", "Espacio ocupado", mb(e.ocupado_mb), poco ? `¡Solo quedan ${mb(e.libre_mb)} libres!` : `${mb(e.libre_mb)} libres en el disco`));
+}
+function pintarCabecera(){
+  const e = estado;
+  $("version").textContent = "v" + e.version;
+  const pv = $("p-vivo"); pv.className = "pill " + (e.pausado ? "warn" : e.conectado ? "ok" : "bad");
+  pv.lastChild.textContent = e.pausado ? "En vivo: en pausa" : e.conectado ? "En vivo: grabando" : "En vivo: sin conexión";
+  const alDia = /al día/i.test(e.actividad), ph = $("p-hist");
+  ph.className = "pill " + (e.pausado ? "warn" : alDia ? "ok" : "");
+  ph.lastChild.textContent = e.pausado ? "Histórico: en pausa" : alDia ? "Histórico: al día" : "Histórico: descargando";
+  $("pausa").replaceChildren(svg(e.pausado ? ICON.play : ICON.pausa, 15), e.pausado ? "Reanudar" : "Pausar");
+  $("giro").className = "giro" + (e.pausado ? " pausa" : alDia ? " parado" : "");
+  $("actividad").textContent = e.actividad;
+  $("descarga").textContent = e.descarga ? "Archivos oficiales: " + e.descarga : "";
+  $("actualizado").textContent = "actualizado " + new Date().toLocaleTimeString("es-ES");
+  const er = $("errores");
+  er.hidden = !e.errores.length;
+  if (e.errores.length){
+    er.querySelector("summary").replaceChildren(svg(ICON.hueco, 15), `${e.errores.length} aviso${e.errores.length > 1 ? "s" : ""} recientes`);
+    er.querySelector("ul").replaceChildren(...e.errores.slice().reverse().map(t => h("li", {}, t)));
+  }
+}
+function matriz(inst){
+  const s = series(inst), hs = huecosDe(inst), swap = inst.endsWith("-SWAP");
+  const m = h("div", {class:"matriz"}, h("div"), TFS.map(tf => h("div", {class:"cab"}, tf)));
+  for (const [c, nombre] of CLASES){
+    m.append(h("div", {class:"fila"}, nombre));
+    for (const tf of TFS){
+      if (!swap && c !== "precio"){ m.append(h("div", {class:"celda na"}, "·")); continue; }
+      const id = `velas_${c}_${tf}`, x = s[id], hu = hs[id];
+      const cls = !x ? "cola" : x.completo ? "completo" : "descargando";
+      const tit = !x ? `${nombre} ${tf}: en cola` :
+        `${nombre} ${tf}: ${fechaHora(x.desde)} → ${fechaHora(x.hasta)}` + (x.completo ? " (completo)" : " (descargando)") +
+        (hu ? ` · ${hu.reduce((a,b) => a + b.n, 0)} huecos` : "");
+      m.append(h("div", {class:"celda " + cls, title: tit},
+        !x ? "—" : x.desde ? new Date(x.desde).getUTCFullYear() : "…",
+        x ? h("small", {}, x.completo ? "completo" : "bajando") : null,
+        hu ? h("span", {class:"marca-hueco"}) : null));
+    }
+  }
+  return m;
+}
+function lineaTemporal(inst){
+  const s = series(inst), hs = huecosDe(inst), ahora = estado.ahora;
+  const filas = [];
+  for (const [c, nombre] of CLASES) for (const tf of TFS){ const x = s[`velas_${c}_${tf}`]; if (x && c === "precio") filas.push([`Velas ${tf}`, x, `velas_${c}_${tf}`]); }
+  for (const [id, nombre] of DERIV) if (s[id]) filas.push([nombre, s[id], id]);
+  if (!filas.length) return h("div", {class:"dim"}, "Aún no hay datos descargados.");
+  const ini = Math.min(...filas.map(f => f[1].desde || ahora)), rango = Math.max(1, ahora - ini);
+  const pos = t => ((t - ini) / rango * 100);
+  const g = h("div", {class:"linea"}), eje = h("div", {class:"eje"});
+  const a0 = new Date(ini).getUTCFullYear(), a1 = new Date(ahora).getUTCFullYear(), salto = Math.max(1, Math.ceil((a1 - a0) / 8));
+  for (let a = a0 + 1; a <= a1; a += salto){ const p = pos(Date.UTC(a,0,1)); if (p > 3 && p < 97) eje.append(h("span", {style:`left:${p}%`}, a)); }
+  g.append(h("div"), eje, h("div"));
+  for (const [nombre, x, id] of filas){
+    const hu = hs[id], nh = hu ? hu.reduce((a,b) => a + b.n, 0) : 0;
+    const izq = pos(x.desde || ahora), der = pos(x.hasta || ahora);
+    g.append(h("div", {class:"nom", title:nombre}, nombre),
+      h("div", {class:"pista", title:`${fechaHora(x.desde)} → ${fechaHora(x.hasta)}`},
+        h("div", {class:"tramo" + (x.completo ? "" : " descargando"), style:`left:${izq}%;width:${Math.max(0.4, der - izq)}%`})),
+      h("div", {class:"rango"}, `${fecha(x.desde)} → ${fecha(x.hasta)}`, nh ? h("b", {}, ` · ${nh} h.`) : null));
+  }
+  return g;
+}
+function vivos(inst){
+  const s = series(inst), hs = huecosDe(inst), ahora = estado.ahora, swap = inst.endsWith("-SWAP");
+  return h("div", {class:"vivos"}, VIVO.filter(([id]) => swap || id !== "liquidaciones").map(([id, nombre]) => {
+    const x = s[id], hu = hs[id], fresco = x && ahora - x.hasta < 90000;
+    const perdido = hu ? hu.reduce((a,b) => a + b.ms, 0) : 0;
+    return h("div", {class:"vivo" + (fresco ? " ok" : ""), title: x ? `Desde ${fechaHora(x.desde)} · último ${fechaHora(x.hasta)}` : ""},
+      h("span", {class:"punto"}),
+      h("div", {}, h("b", {}, nombre),
+        h("small", {}, !x ? "aún sin grabar" : fresco ? "grabando · " + hace(x.hasta, ahora) : "parado · " + hace(x.hasta, ahora)),
+        x ? h("small", {}, `desde ${fecha(x.desde)}` + (hu ? ` · ${hu.reduce((a,b) => a + b.n, 0)} cortes (${duracion(perdido)})` : "")) : null));
+  }));
+}
+function detalle(base){
+  const insts = instsDe(base);
+  let sel = pestana[base]; if (!insts.includes(sel)) sel = pestana[base] = insts[insts.length - 1];
+  const tabs = h("div", {class:"pestanas"},
+    insts.map(i => h("button", {class:"pestana" + (i === sel ? " sel" : ""), onclick: ev => { ev.stopPropagation(); pestana[base] = i; pintarActivos(); }},
+      i.endsWith("-SWAP") ? "Perpetuo" : "Spot", h("span", {class:"dim num", style:"margin-left:6px;font-weight:500"}, i))),
+    h("button", {class:"btn peligro", onclick: ev => { ev.stopPropagation(); quitar(base); }}, svg(ICON.papelera, 14), "Quitar"));
+  return h("div", {class:"act-det"}, tabs,
+    h("div", {class:"bloque"}, h("h4", {}, "Velas por temporalidad"), matriz(sel)),
+    h("div", {class:"bloque"}, h("h4", {}, "Cobertura en el tiempo"), lineaTemporal(sel)),
+    h("div", {class:"bloque"}, h("h4", {}, "Grabación en vivo"), vivos(sel)));
+}
+function tarjeta(base){
+  const insts = instsDe(base), p = progreso(insts);
+  const velas = insts.reduce((a,i) => a + (estado.velas[i] || 0), 0);
+  let nh = 0; for (const i of insts) for (const x of (estado.huecos[i] || [])) if (!VIVO.some(([id]) => id === x.tipo)) nh += x.n;
+  const abierto = abiertos.has(base);
+  const c = color(base);
+  const cab = h("div", {class:"act-cab", tabindex:"0", role:"button", "aria-expanded": String(abierto),
+      onclick: () => { abierto ? abiertos.delete(base) : abiertos.add(base); pintarActivos(); },
+      onkeydown: e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); e.currentTarget.click(); } }},
+    h("div", {class:"avatar", style:`background:linear-gradient(145deg,${c},${c}aa)`}, base.slice(0,4)),
+    h("div", {},
+      h("div", {class:"act-nombre"}, h("h3", {}, base), h("span", {class:"dim"}, "/ USDT"),
+        insts.map(i => h("span", {class:"tag"}, i.endsWith("-SWAP") ? "Perpetuo" : "Spot")),
+        p.pct === 100 ? h("span", {class:"tag ok"}, "Completo") : h("span", {class:"tag warn"}, "Descargando")),
+      h("div", {class:"act-prog"}, h("div", {class:"barra"}, h("i", {style:`width:${p.pct}%`})),
+        h("span", {class:"num"}, `${p.pct} %`), h("span", {class:"dim"}, `${p.ok}/${p.tot} series`))),
+    h("div", {class:"act-stats"},
+      h("div", {class:"stat"}, h("b", {}, compacto(velas)), h("small", {}, "velas")),
+      h("div", {class:"stat"}, h("b", {style: nh ? "color:#fca5a5" : ""}, nh), h("small", {}, "huecos hist.")),
+      svg(ICON.flecha, 18)));
+  cab.lastChild.lastChild.classList.add("flecha");
+  return h("div", {class:"card activo" + (abierto ? " abierto" : "")}, cab, abierto ? detalle(base) : null);
+}
+function pintarActivos(){
+  if (!estado) return;
+  $("sub-activos").textContent = estado.activos.length ? "Pulsa un activo para ver su detalle" : "";
+  $("activos").replaceChildren(...(estado.activos.length ? estado.activos.map(tarjeta)
+    : [h("div", {class:"card vacio"}, "No hay activos. Añade uno desde el panel de la derecha.")]));
+}
+function pintarFormularios(){
+  const sel = $("inst"), insts = estado.instrumentos;
+  if ([...sel.options].map(o => o.value).join() !== insts.join()){
+    const previo = sel.value;
+    sel.replaceChildren(...insts.map(i => h("option", {value:i}, i)));
+    if (insts.includes(previo)) sel.value = previo;
+  }
+  const disp = new Set([...$("lista").options].map(o => o.value));
+  const libres = SUGERIDOS.filter(b => !estado.activos.includes(b) && (!disp.size || disp.has(b))).slice(0, 7);
+  $("sugeridos").replaceChildren(...libres.map(b => h("button", {class:"sug", onclick: () => { $("base").value = b; $("base").focus(); }}, "+ " + b)));
+}
+async function pintar(){
+  if (ocupado) return; ocupado = true;
+  try {
+    estado = await api("estado");
+    $("caido").style.display = "none";
+    pintarCabecera(); pintarKpis(); pintarActivos(); pintarFormularios();
+  } catch (e) {
+    $("caido").style.display = "block";
+    $("p-vivo").className = "pill bad"; $("p-vivo").lastChild.textContent = "App sin respuesta";
+  } finally { ocupado = false; }
+}
+
+/* ---- acciones ---- */
+async function quitar(base){
+  const r = await modal(`Quitar ${base}`,
+    [h("p", {style:"margin:0 0 8px"}, `${base} dejará de actualizarse.`),
+     h("p", {style:"margin:0"}, "¿Quieres conservar lo ya descargado o borrarlo del disco? Borrar no se puede deshacer.")],
+    [{txt:"Cancelar", v:null, clase:"fant"}, {txt:"Borrar también los datos", v:"borrar", clase:"peligro"}, {txt:"Quitar y conservar datos", v:"conservar", clase:"pri"}]);
+  if (!r) return;
+  await seguro(async () => { await api("quitar", {base, borrar: r === "borrar"}); abiertos.delete(base);
+    avisar(r === "borrar" ? `${base} quitado; sus datos se borrarán` : `${base} quitado; datos conservados`); })();
+}
+$("pausa").onclick = seguro(async () => { await api("pausa", {pausado: !estado.pausado});
+  avisar(estado.pausado ? "Reanudado" : "En pausa: no se descarga ni se graba"); });
+const anadir = seguro(async () => {
+  const base = $("base").value.trim().toUpperCase(); if (!base) return;
+  $("anadir").disabled = true;
+  try { await api("anadir", {base}); $("base").value = ""; abiertos.add(base); avisar(`${base} añadido: empieza la descarga`); }
+  finally { $("anadir").disabled = false; }
+});
+$("anadir").onclick = anadir;
+$("base").addEventListener("keydown", e => { if (e.key === "Enter") anadir(); });
+let tipo = "trades";
+$("tipo").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+  tipo = b.dataset.v; for (const x of $("tipo").children) x.classList.toggle("sel", x === b); });
+$("bajar").onclick = seguro(async () => {
+  const d = {inst:$("inst").value, tipo, desde:$("desde").value, hasta:$("hasta").value};
+  if (!d.desde || !d.hasta) throw new Error("Elige las fechas desde y hasta");
+  $("bajar").disabled = true; $("bajar").textContent = "Consultando a OKX…";
+  let r;
+  try { r = await api("estimar", d); } finally { $("bajar").disabled = false; $("bajar").textContent = "Calcular tamaño"; }
+  if (!r.archivos){ avisar("OKX no tiene archivos para ese rango", true); return; }
+  const ok = await modal(`Descargar ${tipo === "trades" ? "operaciones" : "libro de órdenes"}`,
+    [h("div", {}, `${d.inst} · del ${d.desde} al ${d.hasta}`),
+     h("div", {class:"resumen-est"},
+       h("div", {}, h("b", {}, r.archivos), h("small", {}, "archivos")),
+       h("div", {}, h("b", {}, mb(r.mb)), h("small", {}, "comprimido")),
+       h("div", {}, h("b", {}, mb(r.libre_mb)), h("small", {}, "libre en disco")))],
+    [{txt:"Cancelar", v:false, clase:"fant"}, {txt:"Descargar", v:true, clase:"pri"}]);
+  if (ok){ await api("descargar", d); avisar("Descarga en cola: verás el progreso arriba"); }
+});
+
+/* fechas por defecto: la semana pasada */
+const hoy = new Date(); const d0 = new Date(hoy - 8*864e5), d1 = new Date(hoy - 2*864e5);
+$("desde").value = d0.toISOString().slice(0,10); $("hasta").value = d1.toISOString().slice(0,10);
+$("hasta").max = $("desde").max = new Date(hoy - 864e5).toISOString().slice(0,10);
+
+$("t-url").textContent = location.origin;
+api("health").then(j => { $("t-proto").textContent = j.protocol; $("t-ok").textContent = "OK · " + j.appId; $("t-ok").style.color = "var(--ok)"; })
+  .catch(() => { $("t-ok").textContent = "sin respuesta"; $("t-ok").style.color = "var(--bad)"; });
+api("disponibles").then(l => { $("lista").replaceChildren(...l.map(b => h("option", {value:b}))); if (estado) pintarFormularios(); }).catch(() => {});
+if (location.hash.length > 1) abiertos.add(decodeURIComponent(location.hash.slice(1)).toUpperCase());
+pintar(); setInterval(pintar, 5000);
 </script>
+</body>
+</html>

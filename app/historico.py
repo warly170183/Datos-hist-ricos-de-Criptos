@@ -70,6 +70,14 @@ def paginar(db, inst, serie, pedir, guardar):
         yield
 
 
+def _volumenes(inst, d):
+    """(vol, vol_base, vol_quote). OKX: en perpetuo d[5]=contratos, d[6]=moneda base,
+    d[7]=USDT; en spot d[5]=moneda base y d[6]=d[7]=USDT."""
+    if inst.endswith("-SWAP"):
+        return [float(d[5]), float(d[6]), float(d[7])]
+    return [float(d[5]), float(d[5]), float(d[7])]
+
+
 def serie_velas(db, api, inst, clase, tf):
     ruta = RUTA_VELAS[clase]
     # El índice se identifica sin el sufijo -SWAP.
@@ -86,7 +94,7 @@ def serie_velas(db, api, inst, clase, tf):
             if d[-1] != "1":          # vela sin cerrar: no se guarda
                 salida.append((ts, None))
                 continue
-            vol = [float(x) for x in d[5:8]] if clase == "precio" else [None] * 3
+            vol = _volumenes(inst, d) if clase == "precio" else [None] * 3
             salida.append((ts, (inst, clase, tf, ts, *map(float, d[1:5]), *vol)))
         return salida
 

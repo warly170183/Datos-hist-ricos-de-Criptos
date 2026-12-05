@@ -28,6 +28,8 @@ def main():
             ws.send(json.dumps({"op": "subscribe",
                                 "args": [{"channel": "trades", "instId": inst}]}))
             r = json.loads(ws.recv())
+            while r.get("event") == "notice":      # avisos de OKX, no son la respuesta
+                r = json.loads(ws.recv())
             assert r.get("event") == "subscribe", r
             return r
         finally:

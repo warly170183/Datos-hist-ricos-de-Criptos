@@ -138,7 +138,9 @@ def test_liquidaciones_no_se_repiten():
 
 
 def test_copiar_la_carpeta_conserva_los_datos(datos, monkeypatch):
-    correr(historico.serie_velas(DB(), Velas(20), INST, "precio", "1m"))
+    db = DB()
+    correr(historico.serie_velas(db, Velas(20), INST, "precio", "1m"))
+    db.cerrar()     # como al cerrar la app antes de copiar la carpeta
     shutil.copytree(datos / "datos", datos / "otro_pc" / "datos")
     shutil.rmtree(datos / "datos")
     monkeypatch.setattr(config, "DATOS", datos / "otro_pc" / "datos")
@@ -162,3 +164,61 @@ def test_panel_anade_activo_y_rechaza_peticiones_ajenas():
         assert "Titán" in requests.get(url + "/").text
     finally:
         s.shutdown()
+
+
+def test_puente_titan_health_velas_paginadas_y_huecos(monkeypatch):
+    correr(historico.serie_velas(DB(), Velas(30, faltan={10}), INST, "precio", "1m"))
+    monkeypatch.setattr(panel, "LIMITE_VELAS", 10)
+    motor = Motor(api=None, en_vivo=False)
+    s = panel.crear(motor, 0)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{s.server_address[1]}"
+    try:
+        h = requests.get(url + "/api/health").json()
+        assert h["ok"] and h["appId"] == "datos-historicos" and h["protocol"] == "titan-bridge-v1"
+        ts, desde = [], 0
+        while desde is not None:
+            r = requests.get(url + "/api/titan/velas", params={"inst": INST, "tf": "1m",
+                                                               "desde": desde}).json()
+            assert len(r["filas"]) <= 10
+            ts += [f["ts"] // M for f in r["filas"]]
+            desde = r["siguiente"]
+        assert ts == [i for i in range(1, 30) if i != 10]
+        hs = requests.get(url + "/api/titan/huecos", params={"inst": INST}).json()["huecos"]
+        assert [(x["desde"], x["estado"]) for x in hs] == [(10 * M, "sin_datos_okx")]
+        assert requests.get(url + "/api/titan/velas", params={"inst": INST, "tf": "2m"}).status_code == 400
+        assert requests.get(url + "/api/titan/nada", params={"inst": INST}).status_code == 404
+        assert INST in requests.get(url + "/api/titan/instrumentos").json()["con_datos"]
+    finally:
+        s.shutdown()
+        s.server_close()
+
+
+def test_puerto_ocupado_usa_el_siguiente():
+    a = panel.crear(None, 0)
+    try:
+        b = panel.crear(None, a.server_address[1])
+        try:
+            assert b.server_address[1] == a.server_address[1] + 1
+        finally:
+            b.server_close()
+    finally:
+        a.server_close()
+
+
+def test_volumen_spot_y_perpetuo_en_su_columna():
+    spot = ["1", "1", "1", "1", "1", "50649.3", "2472188459.7", "2472188459.7", "1"]
+    swap = ["1", "1", "1", "1", "1", "49937415.66", "499374.1566", "24694780414.8", "1"]
+    assert historico._volumenes("BTC-USDT", spot) == [50649.3, 50649.3, 2472188459.7]
+    assert historico._volumenes("BTC-USDT-SWAP", swap) == [49937415.66, 499374.1566, 24694780414.8]
+
+
+def test_migracion_corrige_vol_base_de_spot_una_vez():
+    db = DB()
+    db.x("DELETE FROM meta")
+    db.xm("INSERT INTO velas VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+          [("BTC-USDT", "precio", "1D", 1, 1, 1, 1, 1, 5.0, 900.0, 900.0),
+           ("BTC-USDT-SWAP", "precio", "1D", 1, 1, 1, 1, 1, 500.0, 5.0, 900.0)])
+    db.cerrar()
+    db = DB()
+    assert [r["vol_base"] for r in db.q("SELECT vol_base FROM velas ORDER BY inst")] == [5.0, 5.0]

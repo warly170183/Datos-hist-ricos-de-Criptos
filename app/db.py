@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS huecos(inst TEXT, tipo TEXT, desde INTEGER, hasta INT
   estado TEXT NOT NULL DEFAULT 'abierto', PRIMARY KEY(inst, tipo, desde));
 CREATE TABLE IF NOT EXISTS vivo(inst TEXT, tipo TEXT, primero INTEGER, ultimo INTEGER,
   PRIMARY KEY(inst, tipo));
+CREATE TABLE IF NOT EXISTS meta(clave TEXT PRIMARY KEY, valor TEXT);
 CREATE TABLE IF NOT EXISTS archivos(inst TEXT, tipo TEXT, nombre TEXT, desde INTEGER,
   hasta INTEGER, ruta TEXT, PRIMARY KEY(inst, tipo, nombre));
 """
@@ -32,6 +33,16 @@ class DB:
         self.ruta.parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self.con.executescript(ESQUEMA)
+        self._migrar()
+
+    def _migrar(self):
+        """Arreglos de datos de versiones anteriores; cada uno se aplica una sola vez."""
+        if not self.q("SELECT 1 FROM meta WHERE clave='vol_base_spot'"):
+            # v1 guardaba en vol_base de spot el volumen en USDT (columna volCcy de OKX).
+            with self.con:
+                self.con.execute("UPDATE velas SET vol_base=vol WHERE clase='precio' "
+                                 "AND inst NOT LIKE '%-SWAP'")
+                self.con.execute("INSERT INTO meta VALUES('vol_base_spot', '1')")
 
     @property
     def con(self):
@@ -42,6 +53,13 @@ class DB:
             con.execute("PRAGMA synchronous=NORMAL")
             self._local.con = con
         return self._local.con
+
+    def cerrar(self):
+        """Cierra la conexión del hilo actual (en Windows un archivo abierto no se puede mover)."""
+        con = getattr(self._local, "con", None)
+        if con is not None:
+            con.close()
+            del self._local.con
 
     def q(self, sql, *args):
         return self.con.execute(sql, args).fetchall()

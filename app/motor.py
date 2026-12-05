@@ -27,6 +27,7 @@ class Motor:
         self.cola = queue.Queue()
         self.descarga = ""
         self._cache_inst = None
+        self._cache_velas = (0, {})
         self._cerrojo = threading.RLock()
 
     def disco_ok(self):
@@ -218,12 +219,25 @@ class Motor:
         with self._cerrojo:
             self._detener_vivo()
 
+    def conteo_velas(self):
+        """Velas guardadas por instrumento (cada 60 s como mucho: recorre la tabla)."""
+        if time.time() - self._cache_velas[0] > 60:
+            n = {r["inst"]: r["n"] for r in
+                 self.db.q("SELECT inst, COUNT(*) n FROM velas GROUP BY inst")}
+            self._cache_velas = (time.time(), n)
+        return self._cache_velas[1]
+
     def estado(self):
         series = {}
         for p in self.db.q("SELECT * FROM progreso WHERE serie NOT LIKE '%_revisado'"):
             series.setdefault(p["inst"], []).append(
                 {"serie": p["serie"], "desde": p["viejo"], "hasta": p["nuevo"],
                  "completo": bool(p["completo"])})
+        # El funding antiguo llega por archivos oficiales, no por la serie REST.
+        for f in self.db.q("SELECT inst, MIN(ts) m FROM funding GROUP BY inst"):
+            for s in series.get(f["inst"], []):
+                if s["serie"] == "funding" and f["m"] < (s["desde"] or f["m"] + 1):
+                    s["desde"] = f["m"]
         for v in self.db.q("SELECT * FROM vivo"):
             series.setdefault(v["inst"], []).append(
                 {"serie": v["tipo"], "desde": v["primero"], "hasta": v["ultimo"], "completo": None})
@@ -244,4 +258,5 @@ class Motor:
                 "conectado": bool(self.grabador and self.grabador.conectado),
                 "ocupado_mb": tam // 2 ** 20,
                 "libre_mb": shutil.disk_usage(config.DATOS).free // 2 ** 20,
-                "errores": self.errores}
+                "errores": self.errores, "velas": self.conteo_velas(),
+                "version": config.VERSION, "ahora": int(time.time() * 1000)}

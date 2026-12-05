@@ -1,12 +1,13 @@
 @echo off
 cd /d "%~dp0"
-if exist .venv rmdir /s /q .venv
-py -3 -m venv .venv || python -m venv .venv || goto error
-.venv\Scripts\python -m pip install -r requirements.txt || goto error
+echo Preparando Python portable dentro de esta carpeta (solo la primera vez, necesita internet)...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0instalar.ps1" || goto error
+echo.
 echo Instalacion terminada. Ejecuta iniciar.bat
+echo Ya puedes copiar esta carpeta entera a otro PC: funcionara sin instalar nada.
 pause
 exit /b 0
 :error
-echo La instalacion ha fallado. Comprueba que Python 3.11 o superior esta instalado.
+echo La instalacion ha fallado. Revisa la conexion a internet y vuelve a intentarlo.
 pause
 exit /b 1

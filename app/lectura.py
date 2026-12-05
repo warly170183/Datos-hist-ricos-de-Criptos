@@ -23,10 +23,12 @@ def _q(sql, args):
         con.close()
 
 
-def velas(inst, tf, desde=0, hasta=TODO, clase="precio"):
-    """clase: precio, mark o indice (mark e indice solo en perpetuos)."""
+def velas(inst, tf, desde=0, hasta=TODO, clase="precio", limite=-1):
+    """clase: precio, mark o indice (mark e indice solo en perpetuos).
+    limite: máximo de filas (las más antiguas primero); -1 = todas.
+    vol: spot = moneda base, perpetuo = contratos; vol_base = moneda base; vol_quote = USDT."""
     return _q("SELECT ts,o,h,l,c,vol,vol_base,vol_quote FROM velas WHERE inst=? AND clase=? "
-              "AND tf=? AND ts>=? AND ts<? ORDER BY ts", (inst, clase, tf, desde, hasta))
+              "AND tf=? AND ts>=? AND ts<? ORDER BY ts LIMIT ?", (inst, clase, tf, desde, hasta, limite))
 
 
 def funding(inst, desde=0, hasta=TODO):
@@ -39,6 +41,12 @@ def metricas(inst, tipo, periodo="5m", desde=0, hasta=TODO):
     taker: v1=venta, v2=compra."""
     return _q("SELECT ts,v1,v2,v3 FROM metricas WHERE inst=? AND tipo=? AND periodo=? "
               "AND ts>=? AND ts<? ORDER BY ts", (inst, tipo, periodo, desde, hasta))
+
+
+def instrumentos():
+    """Instrumentos con datos guardados (activos o no)."""
+    return [r["inst"] for r in _q("SELECT DISTINCT inst FROM progreso UNION "
+                                  "SELECT DISTINCT inst FROM vivo ORDER BY inst", ())]
 
 
 def huecos(inst, tipo=None):

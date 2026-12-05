@@ -1,4 +1,5 @@
-"""Arranque: instancia única, motor y panel."""
+"""Arranque: instancia única, motor, panel y runtime.json para Titán."""
+import json
 import logging
 import os
 import sys
@@ -7,6 +8,8 @@ import webbrowser
 
 from . import config, panel
 from .motor import Motor
+
+RUNTIME = config.DATOS / "runtime.json"
 
 
 def bloquear():
@@ -27,17 +30,41 @@ def bloquear():
     return f
 
 
+def escribir_runtime(url, puerto):
+    """Titán descubre aquí la dirección real; se borra al cerrar."""
+    datos = {"appId": config.APP_ID, "protocol": config.PROTOCOLO, "version": config.VERSION,
+             "url": url, "port": puerto, "pid": os.getpid(),
+             "health": f"{url}/api/health", "data": f"{url}/api/titan/"}
+    tmp = RUNTIME.with_suffix(".tmp")
+    tmp.write_text(json.dumps(datos, indent=2), encoding="utf-8")
+    os.replace(tmp, RUNTIME)
+
+
+def url_abierta():
+    try:
+        return json.loads(RUNTIME.read_text(encoding="utf-8"))["url"]
+    except (OSError, ValueError, KeyError):
+        return f"http://127.0.0.1:{config.PUERTO}"
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    url = f"http://127.0.0.1:{config.PUERTO}"
+    sin_navegador = "--sin-navegador" in sys.argv
     cerrojo = bloquear()
     if cerrojo is None:
+        url = url_abierta()
+        if not sin_navegador:
+            webbrowser.open(url)
         sys.exit(f"La app ya está abierta: {url}")
     motor = Motor()
     servidor = panel.crear(motor, config.PUERTO)
+    puerto = servidor.server_address[1]
+    url = f"http://127.0.0.1:{puerto}"
+    escribir_runtime(url, puerto)
     motor.iniciar()
-    print(f"\nPanel: {url}\nPara cerrar: Ctrl+C en esta ventana.\n")
-    if "--sin-navegador" not in sys.argv:
+    print(f"\nTitán · Datos históricos {config.VERSION}\nPanel: {url}\n"
+          f"Datos: {config.DATOS}\nPara cerrar: Ctrl+C en esta ventana.\n")
+    if not sin_navegador:
         threading.Timer(1, webbrowser.open, [url]).start()
     try:
         servidor.serve_forever()
@@ -47,6 +74,7 @@ def main():
         print("Guardando y cerrando…")
         motor.detener()
         servidor.server_close()
+        RUNTIME.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

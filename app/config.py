@@ -6,8 +6,12 @@ RAIZ = Path(__file__).resolve().parent.parent
 DATOS = Path(os.environ.get("TITAN_DATOS", RAIZ / "datos"))
 
 REST = "https://www.okx.com"
-WS = "wss://ws.okx.com:8443/ws/v5/public"
-PUERTO = int(os.environ.get("TITAN_PUERTO", "8765"))
+WS = "wss://ws.okx.com/ws/v5/public"   # OKX retira el puerto 8443 (aviso 64010)
+# Titán: NautiLab 4310, Régimen 4320, Datos Históricos 4330 (si está ocupado, 4331, 4332…).
+PUERTO = int(os.environ.get("TITAN_PUERTO", "4330"))
+VERSION = "1.1.0"
+APP_ID = "datos-historicos"
+PROTOCOLO = "titan-bridge-v1"
 
 ACTIVOS_INICIALES = ["BTC", "ETH", "TRX", "SUI"]
 # De mayor a menor: lo útil para analizar llega primero.
